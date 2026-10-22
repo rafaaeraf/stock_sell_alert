@@ -2,20 +2,21 @@
 
 A transparent, advisory-only tool for evaluating potential CDNS share-sale opportunities. It does not place trades.
 
-## Current scope: data, exploratory analysis, and model diagnostics
+## Current scope: data, analysis, models, and research backtests
 
-The application fetches and validates daily CDNS, S&P 500 (`^GSPC`), and SOXX history; calculates point-in-time-safe technical and market-context features; and can display model diagnostics. It does not generate a trade decision or sell recommendation.
+The application fetches and validates daily CDNS, S&P 500 (`^GSPC`), and SOXX history; calculates point-in-time-safe features; produces model diagnostics; and runs chronological walk-forward research backtests. It does not generate a live trade decision or sell recommendation.
 
 ```powershell
 python -m pip install -e ".[dev]"
 python -m cdns_advisor data
 python -m cdns_advisor analyze
 python -m cdns_advisor models
+python -m cdns_advisor backtest --segment test
 python -m pytest
 ```
 
-`config.yaml` explicitly separates `active` from `experimental` models. The active `historical_baseline` reports the empirical distribution of 20-session historical returns. The experimental `logistic_probability` estimates the probability of a positive 20-session return from a small, documented feature set. Experimental output is diagnostic only and cannot silently become active.
+The backtest defaults to a reserved chronological test segment. It refits models before each simulated decision using only prior information, then uses later prices only to score the outcome. It compares research model rules against immediate sale, sale ten trading sessions after the decision date, fixed-horizon sale, and threshold-or-horizon baselines. Drawdown is measured only through each strategy's actual sale session. Results can be broken down by chronological segment, calendar year, and decision-time S&P 500 regime (up, flat, or down). Metrics include sale return, regret against the later realized high, non-negative fraction of available upside captured, adverse drawdown while waiting, and time to sale.
 
-`yfinance` is an unofficial Yahoo Finance interface and is used only for daily historical data at this stage. A trailing incomplete daily observation is excluded and reported as a warning rather than treated as an official close.
+`config.yaml` explicitly separates active from experimental models. Results are research evidence only; the experimental model cannot silently become active. `yfinance` is an unofficial Yahoo Finance interface and is used only for daily historical data at this stage.
 
-No trading decision, recommendation, backtest, local database, or automated trading is included yet.
+No live trading decision, broker connection, local database, or automated trading is included yet.

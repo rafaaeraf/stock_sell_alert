@@ -14,3 +14,8 @@ models:
     - historical_baseline
   experimental:
     - logistic_probability
+backtesting:
+  minimum_history_sessions: 250
+  threshold_return: 0.05
+  validation_fraction: 0.20
+  test_fraction: 0.20

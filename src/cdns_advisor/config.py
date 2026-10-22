@@ -20,34 +20,32 @@ class ModelSettings:
 
 
 @dataclass(frozen=True)
+class BacktestSettings:
+    minimum_history_sessions: int = 250
+    threshold_return: float = 0.05
+    validation_fraction: float = 0.2
+    test_fraction: float = 0.2
+
+
+@dataclass(frozen=True)
 class AppSettings:
     data: DataSettings
     models: ModelSettings
+    backtest: BacktestSettings
 
 
 def load_settings(path: Path = Path("config.yaml")) -> AppSettings:
     if not path.exists():
-        return AppSettings(DataSettings(), ModelSettings())
+        return AppSettings(DataSettings(), ModelSettings(), BacktestSettings())
     with path.open(encoding="utf-8") as config_file:
         config = yaml.safe_load(config_file) or {}
-    symbols = config.get("symbols", {})
-    data = config.get("data", {})
-    models = config.get("models", {})
+    symbols, data, models, backtest = (config.get(name, {}) for name in ("symbols", "data", "models", "backtesting"))
     return AppSettings(
-        data=DataSettings(
-            primary_symbol=symbols.get("primary", "CDNS"),
-            benchmark_symbols=tuple(symbols.get("benchmarks", ("^GSPC", "SOXX"))),
-            history_period=config.get("history_period", "5y"),
-            max_daily_data_age_days=data.get("max_daily_data_age_days", 7),
-        ),
-        models=ModelSettings(
-            horizon_sessions=models.get("horizon_sessions", 20),
-            active=tuple(models.get("active", ("historical_baseline",))),
-            experimental=tuple(models.get("experimental", ("logistic_probability",))),
-        ),
+        data=DataSettings(symbols.get("primary", "CDNS"), tuple(symbols.get("benchmarks", ("^GSPC", "SOXX"))), config.get("history_period", "5y"), data.get("max_daily_data_age_days", 7)),
+        models=ModelSettings(models.get("horizon_sessions", 20), tuple(models.get("active", ("historical_baseline",))), tuple(models.get("experimental", ("logistic_probability",)))),
+        backtest=BacktestSettings(backtest.get("minimum_history_sessions", 250), backtest.get("threshold_return", 0.05), backtest.get("validation_fraction", 0.2), backtest.get("test_fraction", 0.2)),
     )
 
 
 def load_data_settings(path: Path = Path("config.yaml")) -> DataSettings:
-    """Backward-compatible access to the data subset of application settings."""
     return load_settings(path).data

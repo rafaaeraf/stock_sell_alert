@@ -1,4 +1,4 @@
-# Milestone 1 defaults. The initial provider supplies daily historical data only.
+# Daily-history prototype configuration.
 provider: yfinance
 symbols:
   primary: CDNS
@@ -8,3 +8,9 @@ symbols:
 history_period: 5y
 data:
   max_daily_data_age_days: 7
+models:
+  horizon_sessions: 20
+  active:
+    - historical_baseline
+  experimental:
+    - logistic_probability

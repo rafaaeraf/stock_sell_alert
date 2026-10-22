@@ -19,6 +19,7 @@ from cdns_advisor.reports.backtesting import render_backtest_report
 from cdns_advisor.reports.console import render_exploratory_report
 from cdns_advisor.reports.models import render_model_results
 from cdns_advisor.reports.recommendation import render_recommendation
+from cdns_advisor.strategy.contracts import DecisionContext, as_decision_input
 from cdns_advisor.strategy.decision_engine import decide
 
 LOGGER = logging.getLogger(__name__)
@@ -122,7 +123,10 @@ def run_recommendation(config_path: Path = Path("config.yaml")) -> None:
         registration.model.fit(features)
         predictions.append(registration.model.predict(features))
     price, timestamp, warnings = _select_reference_price(provider, settings.data.primary_symbol, data[settings.data.primary_symbol].prices, session)
-    recommendation = decide(session, price, timestamp, tuple(predictions), features, warnings)
+    distance_high = features["distance_from_high_20_pct"].iloc[-1]
+    distance_high = float(distance_high) if pd.notna(distance_high) else None
+    context = DecisionContext(session, price, timestamp, tuple(as_decision_input(prediction) for prediction in predictions), distance_high, warnings)
+    recommendation = decide(context)
     render_recommendation(recommendation, session, tuple(predictions))
     print(f"7. Recommendation report ... completed in {time.perf_counter() - started:.2f}s")
 

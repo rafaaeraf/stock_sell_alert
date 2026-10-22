@@ -1,0 +1,10 @@
+# Milestone 1 defaults. The initial provider supplies daily historical data only.
+provider: yfinance
+symbols:
+  primary: CDNS
+  benchmarks:
+    - ^GSPC
+    - SOXX
+history_period: 5y
+data:
+  max_daily_data_age_days: 7

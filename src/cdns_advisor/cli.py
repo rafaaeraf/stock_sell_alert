@@ -1,9 +1,11 @@
-"""Command-line workflows for validated data, analysis, models, and backtesting."""
+"""Command-line workflows for validated data, analysis, models, backtests, and advice."""
 
 import argparse
 import logging
 import time
 from pathlib import Path
+
+import pandas as pd
 
 from cdns_advisor.backtesting.engine import BacktestConfig, run_walk_forward_backtest
 from cdns_advisor.config import load_settings
@@ -11,17 +13,21 @@ from cdns_advisor.data.validation import validate_daily_prices
 from cdns_advisor.data.yfinance_provider import YFinanceProvider
 from cdns_advisor.features.market_context import add_market_context
 from cdns_advisor.features.technical import calculate_technical_features
+from cdns_advisor.market_state import MarketState, detect_market_state
 from cdns_advisor.models.registry import build_models
 from cdns_advisor.reports.backtesting import render_backtest_report
 from cdns_advisor.reports.console import render_exploratory_report
 from cdns_advisor.reports.models import render_model_results
+from cdns_advisor.reports.recommendation import render_recommendation
+from cdns_advisor.strategy.decision_engine import decide
 
 LOGGER = logging.getLogger(__name__)
+INTRADAY_MAX_AGE_MINUTES = 30
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(prog="cdns_advisor", description="CDNS Monthly Sell Advisor")
-    parser.add_argument("command", choices=("data", "analyze", "models", "backtest"), help="Run a project workflow.")
+    parser.add_argument("command", choices=("data", "analyze", "models", "backtest", "recommend"), help="Run a project workflow.")
     parser.add_argument("--config", type=Path, default=Path("config.yaml"), help="YAML configuration path.")
     parser.add_argument("--segment", choices=("train", "validation", "test", "all"), default="test", help="Chronological backtest segment; used by backtest.")
     parser.add_argument("--debug", action="store_true", help="Show diagnostic logging.")
@@ -33,23 +39,23 @@ def main() -> None:
         run_exploratory_analysis(args.config)
     elif args.command == "models":
         run_model_diagnostics(args.config)
-    else:
+    elif args.command == "backtest":
         run_backtest(args.config, args.segment)
+    else:
+        run_recommendation(args.config)
 
 
-def _collect_validated_data(config_path: Path):
-    settings = load_settings(config_path)
-    provider = YFinanceProvider()
-    print(f"1. Initialization and configuration ({config_path}) ... OK")
-    print("2. Market-state detection ... skipped (daily-history workflow)")
-    data_settings = settings.data
-    symbols = (data_settings.primary_symbol, *data_settings.benchmark_symbols)
+def _collect_validated_data(config_path: Path, show_initialization: bool = True):
+    settings, provider = load_settings(config_path), YFinanceProvider()
+    if show_initialization:
+        print(f"1. Initialization and configuration ({config_path}) ... OK")
+    symbols = (settings.data.primary_symbol, *settings.data.benchmark_symbols)
     print(f"3. Data collection ({provider.name}; {', '.join(symbols)}) ...")
     collected, failures = {}, 0
     for symbol in symbols:
         try:
-            data = provider.fetch_daily_prices(symbol, data_settings.history_period)
-            result = validate_daily_prices(data, max_age_days=data_settings.max_daily_data_age_days)
+            data = provider.fetch_daily_prices(symbol, settings.data.history_period)
+            result = validate_daily_prices(data, max_age_days=settings.data.max_daily_data_age_days)
             _print_result(data, result)
             if result.valid:
                 collected[symbol] = data
@@ -61,7 +67,7 @@ def _collect_validated_data(config_path: Path):
     print(f"4. Data validation ... {'FAILED' if failures else 'OK'}")
     if failures:
         raise SystemExit(1)
-    return settings, collected
+    return settings, provider, collected
 
 
 def _build_features(settings, data):
@@ -71,18 +77,22 @@ def _build_features(settings, data):
 
 
 def run_data_summary(config_path: Path = Path("config.yaml")) -> None:
-    started = time.perf_counter(); _collect_validated_data(config_path)
+    started = time.perf_counter()
+    _collect_validated_data(config_path)
     print(f"5. Data summary ... completed in {time.perf_counter() - started:.2f}s")
 
 
 def run_exploratory_analysis(config_path: Path = Path("config.yaml")) -> None:
-    started = time.perf_counter(); settings, data = _collect_validated_data(config_path)
-    print("5. Feature calculation ..."); render_exploratory_report(_build_features(settings, data), settings.data.primary_symbol)
+    started = time.perf_counter()
+    settings, _, data = _collect_validated_data(config_path)
+    print("5. Feature calculation ...")
+    render_exploratory_report(_build_features(settings, data), settings.data.primary_symbol)
     print(f"7. Report generation ... completed in {time.perf_counter() - started:.2f}s")
 
 
 def run_model_diagnostics(config_path: Path = Path("config.yaml")) -> None:
-    started = time.perf_counter(); settings, data = _collect_validated_data(config_path)
+    started = time.perf_counter()
+    settings, _, data = _collect_validated_data(config_path)
     print("5. Feature calculation ...")
     registrations = build_models(settings.models.active, settings.models.experimental, settings.models.horizon_sessions)
     render_model_results(registrations, _build_features(settings, data))
@@ -90,7 +100,8 @@ def run_model_diagnostics(config_path: Path = Path("config.yaml")) -> None:
 
 
 def run_backtest(config_path: Path = Path("config.yaml"), segment: str = "test") -> None:
-    started = time.perf_counter(); settings, data = _collect_validated_data(config_path)
+    started = time.perf_counter()
+    settings, _, data = _collect_validated_data(config_path)
     print("5. Feature calculation ...")
     config = BacktestConfig(settings.models.horizon_sessions, settings.backtest.minimum_history_sessions, settings.backtest.threshold_return, settings.backtest.validation_fraction, settings.backtest.test_fraction)
     results = run_walk_forward_backtest(_build_features(settings, data), config, settings.models.active, settings.models.experimental, segment)
@@ -98,8 +109,44 @@ def run_backtest(config_path: Path = Path("config.yaml"), segment: str = "test")
     print(f"7. Backtest completed in {time.perf_counter() - started:.2f}s")
 
 
+def run_recommendation(config_path: Path = Path("config.yaml")) -> None:
+    started = time.perf_counter()
+    print(f"1. Initialization and configuration ({config_path}) ... OK")
+    session = detect_market_state()
+    print(f"2. Market-state detection ... {session.state}")
+    settings, provider, data = _collect_validated_data(config_path, show_initialization=False)
+    print("5. Feature calculation and active-model execution ...")
+    features = _build_features(settings, data)
+    predictions = []
+    for registration in build_models(settings.models.active, (), settings.models.horizon_sessions):
+        registration.model.fit(features)
+        predictions.append(registration.model.predict(features))
+    price, timestamp, warnings = _select_reference_price(provider, settings.data.primary_symbol, data[settings.data.primary_symbol].prices, session)
+    recommendation = decide(session, price, timestamp, tuple(predictions), features, warnings)
+    render_recommendation(recommendation, session, tuple(predictions))
+    print(f"7. Recommendation report ... completed in {time.perf_counter() - started:.2f}s")
+
+
+def _select_reference_price(provider, symbol, daily_prices, session):
+    if session.state == MarketState.CLOSED:
+        return float(daily_prices["Close"].iloc[-1]), daily_prices.index[-1], ("Market is closed; reference is the latest official daily close.",)
+    try:
+        intraday = provider.fetch_intraday_prices(symbol).prices
+    except Exception as error:
+        return None, None, (f"Intraday retrieval failed: {error}",)
+    if intraday.empty or "Close" not in intraday:
+        return None, None, ("No intraday reference price was returned.",)
+    timestamp = pd.Timestamp(intraday.index[-1])
+    age = pd.Timestamp(session.observed_at) - timestamp
+    if age > pd.Timedelta(minutes=INTRADAY_MAX_AGE_MINUTES) or age < pd.Timedelta(minutes=-5):
+        return None, None, (f"Latest intraday observation is not fresh enough ({age}); no recommendation is issued.",)
+    return float(intraday["Close"].iloc[-1]), timestamp, ("Reference is provider-supplied intraday/pre-post data; provider delay is unknown and it is not labeled real-time.",)
+
+
 def _print_result(data, result) -> None:
     print(f"  {data.symbol}: {result.row_count} rows; {result.first_observation} to {result.last_observation}")
     print(f"    source={data.provider_name}; retrieved={data.retrieved_at.isoformat()}; basis={data.price_basis}")
-    for warning in result.warnings: print(f"    WARNING: {warning}")
-    for error in result.errors: print(f"    ERROR: {error}")
+    for warning in result.warnings:
+        print(f"    WARNING: {warning}")
+    for error in result.errors:
+        print(f"    ERROR: {error}")

@@ -12,6 +12,7 @@ python -m cdns_advisor data
 python -m cdns_advisor analyze
 python -m cdns_advisor models
 python -m cdns_advisor backtest --segment test
+python -m cdns_advisor recommend
 python -m pytest
 ```
 
@@ -19,4 +20,6 @@ The backtest defaults to a reserved chronological test segment. It refits models
 
 `config.yaml` explicitly separates active from experimental models. Results are research evidence only; the experimental model cannot silently become active. `yfinance` is an unofficial Yahoo Finance interface and is used only for daily historical data at this stage.
 
-No live trading decision, broker connection, local database, or automated trading is included yet.
+The `recommend` command is advisory only. It detects NASDAQ regular, pre-market, after-hours, closed, holiday, and early-close states using America/New_York. It uses only active models; experimental models remain excluded. During open or extended sessions it requires a fresh provider-supplied intraday observation and explicitly warns that provider delay is unknown. When closed it uses the latest official daily close. It may return `SELL_NOW`, `PREPARE_FOR_OPEN`, `WAIT`, or `INSUFFICIENT_DATA`; it never sends or prepares an order.
+
+No broker connection, local database, or automated trading is included.

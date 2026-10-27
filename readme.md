@@ -21,11 +21,24 @@ The default backtest uses non-overlapping, completed calendar months: each strat
 
 `config.yaml` explicitly separates active from experimental models. Results are research evidence only; the experimental model cannot silently become active. `yfinance` is an unofficial Yahoo Finance interface and is used only for daily historical data at this stage.
 
-The `recommend` command is advisory only. It detects NASDAQ regular, pre-market, after-hours, closed, holiday, and early-close states using America/New_York. It uses only active models; experimental models remain excluded. Active models pass standardized expected-return and probability evidence into a model-neutral ensemble decision engine, so models can be added without changing decision-engine code. During open or extended sessions it requires a fresh provider-supplied intraday observation and explicitly warns that provider delay is unknown. When closed it uses the latest official daily close. It may return `SELL_NOW`, `PREPARE_FOR_OPEN`, `WAIT`, or `INSUFFICIENT_DATA`; it never sends or prepares an order.
+The `recommend` command is advisory only. It detects NASDAQ regular, pre-market, after-hours, closed, holiday, and early-close states using America/New_York. It uses all models configured as active. Active models pass standardized expected-return and probability evidence into a model-neutral ensemble decision engine, so models can be added without changing decision-engine code. During open or extended sessions it requires a fresh provider-supplied intraday observation and explicitly warns that provider delay is unknown. When closed it uses the latest official daily close. It may return `SELL_NOW`, `PREPARE_FOR_OPEN`, `WAIT`, or `INSUFFICIENT_DATA`; it never sends or prepares an order.
 
 No broker connection, local database, or automated trading is included.
 ## Model evaluation status
 
-The approved active models are `historical_baseline` and `ridge_return`. Two additional models remain experimental: `logistic_probability` and `nearest_neighbor_scenarios`. They provide standardized expected-return, positive-return-probability, and 10th/50th/90th scenario outputs, and are included in `python -m cdns_advisor models` and backtests.
+The approved active models are `historical_baseline`, `ridge_return`, `logistic_probability`, and `nearest_neighbor_scenarios`. They provide standardized expected-return, positive-return-probability, and 10th/50th/90th scenario outputs, and are included in `python -m cdns_advisor models` and backtests.
 
-The latest walk-forward comparison did not show a candidate that consistently exceeded the historical baseline on return. `ridge_return` was promoted as an explicitly risk-oriented second active model because it reduced drawdown in both validation and test, while accepting a modest return trade-off. Recommendation mode combines active models only.
+The models have different return and drawdown profiles in the monthly simulation. They are all explicitly configured as active at the user's direction; recommendation mode combines all active models only.
+## Recommendation notifications
+
+`recommend` always writes the final recommendation state and timestamp to `recommendation_history.jsonl` in the current directory by default. This durable local history prevents duplicate monthly sale notifications. Use `--history-path PATH` to store it elsewhere.
+
+```powershell
+python -m cdns_advisor recommend                                # default: stdout + history only
+python -m cdns_advisor recommend --notification-mode notify      # e-mail first SELL_NOW or forced month-end reminder
+python -m cdns_advisor recommend --notification-mode always      # e-mail every completed recommendation
+```
+
+`notify` sends at most one regular `SELL_NOW` e-mail per calendar month. If no `SELL_NOW` has occurred, it sends a forced reminder after the regular close on the final NASDAQ trading session of that month, even if the recommendation itself remains `WAIT`. `always` sends regardless of recommendation state. E-mail bodies are the recommendation command's captured stdout.
+
+Recipients are read from `recipients.txt` (initially `rafaaeraf@gmail.com`); use `--recipients-path PATH` for another file. SMTP credentials stay outside the repository. Before using either e-mail mode, set `CDNS_SMTP_HOST`, `CDNS_SMTP_FROM` (or `CDNS_SMTP_USERNAME`), and normally `CDNS_SMTP_USERNAME` plus `CDNS_SMTP_PASSWORD`. Optional settings are `CDNS_SMTP_PORT` (default `587`) and `CDNS_SMTP_USE_SSL=true` for SSL SMTP.

@@ -13,9 +13,9 @@ models:
   active:
     - historical_baseline
     - ridge_return
-  experimental:
     - logistic_probability
     - nearest_neighbor_scenarios
+  experimental: []
 backtesting:
   minimum_history_sessions: 250
   threshold_return: 0.05

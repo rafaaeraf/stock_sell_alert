@@ -52,7 +52,7 @@ def decide(context: DecisionContext) -> Recommendation:
     risks = (
         "This is an advisory ensemble rule based on historical model output, not a price prediction.",
         "The quantity to sell and any order placement remain the user's responsibility.",
-        "Experimental models are excluded from this decision.",
+        "Only models configured as active are included in this decision.",
     )
     if net_sell_votes >= 2 or (net_sell_votes >= 1 and near_high):
         state = RecommendationState.SELL_NOW if context.session.state == MarketState.REGULAR else RecommendationState.PREPARE_FOR_OPEN

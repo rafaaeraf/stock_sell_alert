@@ -10,7 +10,7 @@ from cdns_advisor.models.base import ForecastModel, PredictionResult
 
 class LogisticProbabilityModel(ForecastModel):
     name = "logistic_probability"
-    version = "1.1-experimental"
+    version = "1.1"
     required_features = ("return_5d", "return_20d", "rsi_14", "volatility_20d_annualized", "relative_return_vs_gspc_20d", "relative_return_vs_soxx_20d")
 
     def __init__(self, horizon_sessions: int = 20) -> None:

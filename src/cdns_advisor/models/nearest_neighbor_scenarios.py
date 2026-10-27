@@ -9,7 +9,7 @@ from cdns_advisor.models.base import ForecastModel, PredictionResult
 
 class NearestNeighborScenarioModel(ForecastModel):
     name = "nearest_neighbor_scenarios"
-    version = "1.0-experimental"
+    version = "1.0"
     required_features = ("return_5d", "return_20d", "rsi_14", "volatility_20d_annualized", "relative_return_vs_gspc_20d", "relative_return_vs_soxx_20d")
 
     def __init__(self, horizon_sessions: int = 20, neighbor_count: int = 60) -> None:

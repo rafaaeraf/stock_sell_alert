@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from cdns_advisor.backtesting.engine import BacktestConfig, run_calendar_month_backtest, run_walk_forward_backtest
+from cdns_advisor.backtesting.engine import BacktestConfig, run_calendar_month_backtest, run_monthly_sale_simulation, run_walk_forward_backtest
 from cdns_advisor.config import load_settings
 from cdns_advisor.data.validation import validate_daily_prices
 from cdns_advisor.data.yfinance_provider import YFinanceProvider
@@ -16,6 +16,7 @@ from cdns_advisor.features.technical import calculate_technical_features
 from cdns_advisor.market_state import MarketState, detect_market_state
 from cdns_advisor.models.registry import build_models
 from cdns_advisor.reports.backtesting import render_backtest_report
+from cdns_advisor.reports.simulation import render_simulation_report
 from cdns_advisor.reports.console import render_exploratory_report
 from cdns_advisor.reports.models import render_model_results
 from cdns_advisor.reports.recommendation import render_recommendation
@@ -28,10 +29,11 @@ INTRADAY_MAX_AGE_MINUTES = 30
 
 def main() -> None:
     parser = argparse.ArgumentParser(prog="cdns_advisor", description="CDNS Monthly Sell Advisor")
-    parser.add_argument("command", choices=("data", "analyze", "models", "backtest", "recommend"), help="Run a project workflow.")
+    parser.add_argument("command", choices=("data", "analyze", "models", "backtest", "simulate", "recommend"), help="Run a project workflow.")
     parser.add_argument("--config", type=Path, default=Path("config.yaml"), help="YAML configuration path.")
     parser.add_argument("--segment", choices=("train", "validation", "test", "all"), default="test", help="Chronological backtest segment; used by backtest.")
     parser.add_argument("--backtest-mode", choices=("calendar_month", "rolling"), default="calendar_month", help="Backtest policy; calendar_month enforces one sale each month.")
+    parser.add_argument("--simulation-months", type=int, default=36, help="Completed calendar months to replay for simulate (default: 36).")
     parser.add_argument("--debug", action="store_true", help="Show diagnostic logging.")
     args = parser.parse_args()
     logging.basicConfig(level=logging.DEBUG if args.debug else logging.INFO, format="%(levelname)s %(message)s")
@@ -43,6 +45,8 @@ def main() -> None:
         run_model_diagnostics(args.config)
     elif args.command == "backtest":
         run_backtest(args.config, args.segment, args.backtest_mode)
+    elif args.command == "simulate":
+        run_simulation(args.config, args.simulation_months)
     else:
         run_recommendation(args.config)
 
@@ -112,6 +116,16 @@ def run_backtest(config_path: Path = Path("config.yaml"), segment: str = "test",
     print(f"7. Backtest completed in {time.perf_counter() - started:.2f}s")
 
 
+
+def run_simulation(config_path: Path = Path("config.yaml"), months: int = 36) -> None:
+    """Replay one-share monthly sales using historical daily-close recommendations."""
+    started = time.perf_counter()
+    settings, _, data = _collect_validated_data(config_path)
+    print("5. Feature calculation and point-in-time monthly replay ...")
+    config = BacktestConfig(settings.models.horizon_sessions, settings.backtest.minimum_history_sessions, settings.backtest.threshold_return, settings.backtest.validation_fraction, settings.backtest.test_fraction)
+    results = run_monthly_sale_simulation(_build_features(settings, data), config, settings.models.active, settings.models.experimental, months)
+    render_simulation_report(results, months)
+    print(f"7. Simulation completed in {time.perf_counter() - started:.2f}s")
 def run_recommendation(config_path: Path = Path("config.yaml")) -> None:
     started = time.perf_counter()
     print(f"1. Initialization and configuration ({config_path}) ... OK")

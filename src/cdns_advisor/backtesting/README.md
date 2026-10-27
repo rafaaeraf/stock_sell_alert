@@ -71,3 +71,15 @@ Results are also grouped by calendar year and S&P 500 regime at the first monthl
 ## Interpreting results responsibly
 
 Prefer a strategy only if it remains reasonable from validation into held-out test months and its risk profile is acceptable. Do not promote a model merely because it holds longer in a historically rising stock: every monthly cycle ends with a sale. Current limitations include close-price execution assumptions, no transaction costs, taxes, or slippage, daily data, a small number of monthly observations, and no corporate-event or intraday modeling. Past backtest performance is not evidence that a strategy will work in the future.
+## Historical cash-proceeds simulation
+
+Run the closest replay of the current methodology for a fixed number of completed calendar months (36 by default):
+
+```powershell
+python -m cdns_advisor simulate
+python -m cdns_advisor simulate --simulation-months 36
+```
+
+It starts each strategy at `$0` and credits the closing sale price of one share in every completed month. It replays each month session by session, fitting and querying each model only with data available at that session's close. Individual active and experimental models, the active-model ensemble (`overall:active_ensemble`), and all baseline rules are reported separately. A forced month-end sale occurs if a strategy has not issued `SELL_NOW` earlier in that month.
+
+The report lists every monthly sale date, one-based sale-day number, decision state, closing sale price, cumulative cash proceeds, and the regular backtest metrics. `perfect_close_hindsight` sells at the highest **closing** price of the completed month; it deliberately has future knowledge and is a ceiling comparison, never a candidate strategy.

@@ -1,6 +1,6 @@
 import pandas as pd
 
-from cdns_advisor.backtesting.engine import BacktestConfig, calendar_month_cycles, chronological_segments, run_calendar_month_backtest, run_walk_forward_backtest
+from cdns_advisor.backtesting.engine import BacktestConfig, calendar_month_cycles, chronological_segments, run_calendar_month_backtest, run_monthly_sale_simulation, run_walk_forward_backtest
 from cdns_advisor.backtesting.metrics import summarize_results
 from cdns_advisor.features.market_context import add_market_context
 from cdns_advisor.features.technical import calculate_technical_features
@@ -62,3 +62,31 @@ def test_calendar_month_excludes_final_incomplete_month():
     features = _features(360)
     cycles = calendar_month_cycles(features, BacktestConfig(minimum_history_sessions=250))
     assert cycles[-1]["month"] != str(features.index[-1].tz_localize(None).to_period("M"))
+
+def test_monthly_simulation_has_one_sale_and_hindsight_best_close_per_month():
+    features = _features(520)
+    config = BacktestConfig(minimum_history_sessions=250, horizon_sessions=20)
+    results = run_monthly_sale_simulation(features, config, ("historical_baseline",), (), months=3)
+    expected = {"active:historical_baseline", "overall:active_ensemble", "sell_immediately", "sell_on_day_10", "sell_at_month_end", "threshold_or_horizon", "perfect_close_hindsight"}
+    assert expected.issubset(set(results["strategy"]))
+    assert results.groupby("strategy")["cycle_month"].nunique().eq(3).all()
+    perfect = results[results["strategy"] == "perfect_close_hindsight"]
+    for _, row in perfect.iterrows():
+        month = features.loc[features.index.tz_localize(None).to_period("M") == pd.Period(row["cycle_month"]), "Close"]
+        assert row["sale_price"] == month.max()
+    ending_cash = results.groupby("strategy")["cumulative_sale_proceeds"].max()
+    assert ending_cash.equals(results.groupby("strategy")["sale_price"].sum())
+
+def test_monthly_simulation_first_month_is_unchanged_by_later_prices():
+    features = _features(520)
+    config = BacktestConfig(minimum_history_sessions=250, horizon_sessions=20)
+    original = run_monthly_sale_simulation(features, config, ("historical_baseline",), (), months=3)
+    first_month = original["cycle_month"].min()
+    first_month_end = features.index[features.index.tz_localize(None).to_period("M") == pd.Period(first_month)][-1]
+    changed = features.copy()
+    changed.loc[changed.index > first_month_end, "Close"] *= 10
+    repeated = run_monthly_sale_simulation(changed, config, ("historical_baseline",), (), months=3)
+    pd.testing.assert_frame_equal(
+        original[original["cycle_month"] == first_month].reset_index(drop=True),
+        repeated[repeated["cycle_month"] == first_month].reset_index(drop=True),
+    )

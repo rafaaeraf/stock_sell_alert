@@ -12,6 +12,7 @@ python -m cdns_advisor data
 python -m cdns_advisor analyze
 python -m cdns_advisor models
 python -m cdns_advisor backtest --segment test  # one compulsory sale per completed calendar month
+python -m cdns_advisor simulate  # point-in-time replay of the last 36 completed months
 python -m cdns_advisor recommend
 python -m pytest
 ```

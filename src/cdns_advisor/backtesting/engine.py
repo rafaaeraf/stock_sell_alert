@@ -160,3 +160,95 @@ def _simulate_monthly_model(features, cycle, registration, cycle_start, monthly_
             chosen_offset = offset
             break
     return _score_choice(cycle_start, monthly_prices, chosen_offset, f"{registration.status}:{registration.model.name}", chosen_probability, context)
+
+def run_monthly_sale_simulation(features: pd.DataFrame, config: BacktestConfig, active_models: tuple[str, ...], experimental_models: tuple[str, ...], months: int = 36) -> pd.DataFrame:
+    """Replay one compulsory sale per completed calendar month, without future inputs.
+
+    Each individual model, the active-model ensemble, and every baseline receives
+    one share per month. Cash proceeds therefore start at zero and accumulate one
+    sale price per completed month. ``perfect_close`` is intentionally hindsight
+    only: it chooses the highest *closing* price after the month is complete.
+    """
+    if months < 1:
+        raise ValueError("months must be at least 1.")
+    cycles = calendar_month_cycles(features, config)[-months:]
+    if not cycles:
+        return pd.DataFrame()
+    registrations = build_models(active_models, experimental_models, config.horizon_sessions)
+    rows: list[dict] = []
+    for cycle in cycles:
+        monthly_prices = features.iloc[cycle["start"] : cycle["end"] + 1]
+        cycle_start = monthly_prices.index[0]
+        available_at_start = features.iloc[: cycle["start"] + 1]
+        context = {
+            "evaluation_segment": "simulation",
+            "decision_year": cycle_start.year,
+            "market_regime": _market_regime(available_at_start, config.regime_threshold),
+            "cycle_month": cycle["month"],
+        }
+        choices = (
+            sell_immediately(monthly_prices),
+            sell_on_day_10(monthly_prices),
+            _month_end_choice(monthly_prices),
+            sell_at_threshold_or_horizon(monthly_prices, config.threshold_return),
+        )
+        for choice in choices:
+            rows.append(_simulation_row(cycle_start, monthly_prices, choice.offset, choice.strategy, None, context, "BASELINE", choice.strategy == "sell_at_month_end"))
+        perfect_offset = int(monthly_prices["Close"].to_numpy().argmax())
+        rows.append(_simulation_row(cycle_start, monthly_prices, perfect_offset, "perfect_close_hindsight", None, context, "HINDSIGHT_ONLY", False))
+
+        unresolved_models = {f"{registration.status}:{registration.model.name}": registration for registration in registrations}
+        ensemble_key = "overall:active_ensemble"
+        ensemble_open = bool(active_models)
+        for offset, (_, row) in enumerate(monthly_prices.iterrows()):
+            position = cycle["start"] + offset
+            available = features.iloc[: position + 1]
+            predictions = {}
+            for registration in registrations:
+                try:
+                    registration.model.fit(available)
+                    predictions[registration] = registration.model.predict(available)
+                except (ValueError, RuntimeError):
+                    continue
+            for strategy, registration in tuple(unresolved_models.items()):
+                prediction = predictions.get(registration)
+                if prediction is None:
+                    continue
+                recommendation = _daily_recommendation(row, available, (as_decision_input(prediction),))
+                if recommendation.state == RecommendationState.SELL_NOW:
+                    rows.append(_simulation_row(cycle_start, monthly_prices, offset, strategy, prediction.probability_positive_return, context, recommendation.state.value, False))
+                    del unresolved_models[strategy]
+            if ensemble_open:
+                ensemble_inputs = tuple(as_decision_input(prediction) for registration, prediction in predictions.items() if registration.status == "active")
+                recommendation = _daily_recommendation(row, available, ensemble_inputs)
+                if recommendation.state == RecommendationState.SELL_NOW:
+                    rows.append(_simulation_row(cycle_start, monthly_prices, offset, ensemble_key, None, context, recommendation.state.value, False))
+                    ensemble_open = False
+
+        last_offset = len(monthly_prices) - 1
+        for strategy in unresolved_models:
+            rows.append(_simulation_row(cycle_start, monthly_prices, last_offset, strategy, None, context, "FORCED_MONTH_END", True))
+        if ensemble_open:
+            rows.append(_simulation_row(cycle_start, monthly_prices, last_offset, ensemble_key, None, context, "FORCED_MONTH_END", True))
+
+    result = pd.DataFrame(rows).sort_values(["cycle_month", "strategy"]).reset_index(drop=True)
+    result["cumulative_sale_proceeds"] = result.groupby("strategy", sort=False)["sale_price"].cumsum()
+    return result
+
+
+def _daily_recommendation(row: pd.Series, available: pd.DataFrame, model_inputs: tuple):
+    session_time = available.index[-1].to_pydatetime()
+    session = MarketSession(MarketState.REGULAR, session_time, session_time, session_time, False)
+    distance = row.get("distance_from_high_20_pct")
+    return decide(DecisionContext(session, float(row["Close"]), available.index[-1], model_inputs, None if pd.isna(distance) else float(distance)))
+
+
+def _simulation_row(cycle_start, monthly_prices: pd.DataFrame, offset: int, strategy: str, probability: float | None, context: dict, decision_state: str, forced_month_end: bool) -> dict:
+    row = _score_choice(cycle_start, monthly_prices, offset, strategy, probability, context)
+    row.update({
+        "sale_timestamp": monthly_prices.index[offset],
+        "sale_day_of_month_cycle": offset + 1,
+        "decision_state": decision_state,
+        "forced_month_end": forced_month_end,
+    })
+    return row

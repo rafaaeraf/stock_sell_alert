@@ -1,20 +1,24 @@
-"""Model-output reporting without a decision or recommendation layer."""
+"""Detailed, readable diagnostics for model comparison; no decision is made here."""
 
 from cdns_advisor.models.registry import ModelRegistration
 
 
 def render_model_results(registrations: tuple[ModelRegistration, ...], features) -> None:
-    print("6. Model execution ...")
+    print("\nMODEL DIAGNOSTICS")
     for registration in registrations:
         model = registration.model
         model.fit(features)
         result = model.predict(features)
-        print(f"  [{registration.status}] {result.model_name} v{result.model_version}")
-        print(f"    horizon: {result.horizon_sessions} sessions; reference: {result.reference_price:.2f}")
-        if result.expected_return is not None:
-            print(f"    empirical expected return: {result.expected_return:.2%}; positive-return frequency: {result.probability_positive_return:.2%}")
-            print(f"    empirical 10th / 50th / 90th price: {result.lower_price:.2f} / {result.median_price:.2f} / {result.upper_price:.2f}")
-        else:
-            print(f"    experimental probability of positive return: {result.probability_positive_return:.2%}")
-        print(f"    diagnostics: {result.diagnostics}")
-    print("  Status: model outputs only - no decision or sell recommendation is generated.")
+        print(f"\n[{registration.status.upper()}] {result.model_name} v{result.model_version}")
+        print(f"  Contract: horizon={result.horizon_sessions} sessions | required features={', '.join(model.required_features)}")
+        print(f"  Reference: {result.reference_price:.2f} at {result.reference_timestamp}")
+        print(f"  Expected return: {_percent(result.expected_return)} | P(positive return): {_percent(result.probability_positive_return)}")
+        print(f"  Scenario price range (10% / 50% / 90%): {_price(result.lower_price)} / {_price(result.median_price)} / {_price(result.upper_price)}")
+        if result.diagnostics:
+            print("  Diagnostics:")
+            for key, value in result.diagnostics.items(): print(f"    - {key}: {value}")
+    print("\nStatus: diagnostics only. Model output does not itself constitute a sell decision.")
+
+
+def _percent(value): return "not available" if value is None else f"{value:.2%}"
+def _price(value): return "not available" if value is None else f"{value:.2f}"

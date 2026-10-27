@@ -5,6 +5,9 @@ from dataclasses import dataclass
 import pandas as pd
 
 from cdns_advisor.backtesting.baselines import sell_at_horizon, sell_at_threshold_or_horizon, sell_immediately, sell_on_day_10
+from cdns_advisor.market_state import MarketSession, MarketState
+from cdns_advisor.strategy.contracts import DecisionContext, as_decision_input
+from cdns_advisor.strategy.decision_engine import RecommendationState, decide
 from cdns_advisor.models.registry import build_models
 
 
@@ -82,3 +85,78 @@ def _score_choice(timestamp, future: pd.DataFrame, offset: int, strategy: str, p
         "adverse_drawdown": realized_min_while_waiting / reference - 1, "sessions_to_sale": offset,
         "model_probability_positive_return": probability, **context,
     }
+
+def calendar_month_cycles(features: pd.DataFrame, config: BacktestConfig) -> list[dict]:
+    """Build non-overlapping complete calendar-month sale obligations.
+
+    The final observed month is excluded because daily data cannot establish that it
+    is complete. The first eligible cycle starts only after sufficient feature/model
+    history exists.
+    """
+    periods = pd.Series(features.index.tz_localize(None).to_period("M"), index=features.index)
+    cycles = []
+    for month, rows in periods.groupby(periods):
+        positions = [features.index.get_loc(timestamp) for timestamp in rows.index]
+        if positions[0] < config.minimum_history_sessions:
+            continue
+        cycles.append({"month": str(month), "start": positions[0], "end": positions[-1]})
+    return cycles[:-1]
+
+
+def chronological_month_segments(cycles: list[dict], config: BacktestConfig) -> dict[str, list[dict]]:
+    validation_start = int(len(cycles) * (1 - config.validation_fraction - config.test_fraction))
+    test_start = int(len(cycles) * (1 - config.test_fraction))
+    return {"train": cycles[:validation_start], "validation": cycles[validation_start:test_start], "test": cycles[test_start:]}
+
+
+def run_calendar_month_backtest(features: pd.DataFrame, config: BacktestConfig, active_models: tuple[str, ...], experimental_models: tuple[str, ...], segment: str = "test") -> pd.DataFrame:
+    """Backtest one compulsory sale per non-overlapping calendar month.
+
+    Each model is evaluated daily within a month using point-in-time data. It may
+    sell when its own rule says so, but is forced to sell at month-end if it never
+    does. Thus every strategy completes exactly one sale per evaluated month.
+    """
+    if segment not in {"train", "validation", "test", "all"}:
+        raise ValueError("segment must be train, validation, test, or all.")
+    segments = chronological_month_segments(calendar_month_cycles(features, config), config)
+    selected = ("train", "validation", "test") if segment == "all" else (segment,)
+    rows = []
+    for evaluation_segment in selected:
+        for cycle in segments[evaluation_segment]:
+            monthly_prices = features.iloc[cycle["start"] : cycle["end"] + 1]
+            timestamp = monthly_prices.index[0]
+            available = features.iloc[: cycle["start"] + 1]
+            context = {"evaluation_segment": evaluation_segment, "decision_year": timestamp.year, "market_regime": _market_regime(available, config.regime_threshold), "cycle_month": cycle["month"]}
+            choices = (sell_immediately(monthly_prices), sell_on_day_10(monthly_prices), _month_end_choice(monthly_prices), sell_at_threshold_or_horizon(monthly_prices, config.threshold_return))
+            rows.extend(_score_choice(timestamp, monthly_prices, choice.offset, choice.strategy, None, context) for choice in choices)
+            for registration in build_models(active_models, experimental_models, config.horizon_sessions):
+                rows.append(_simulate_monthly_model(features, cycle, registration, timestamp, monthly_prices, context))
+    return pd.DataFrame(rows)
+
+
+def _month_end_choice(monthly_prices: pd.DataFrame):
+    from cdns_advisor.backtesting.baselines import SaleChoice
+    return SaleChoice(len(monthly_prices) - 1, "sell_at_month_end")
+
+
+def _simulate_monthly_model(features, cycle, registration, cycle_start, monthly_prices, context):
+    chosen_offset, chosen_probability = len(monthly_prices) - 1, None
+    for offset, (_, row) in enumerate(monthly_prices.iterrows()):
+        position = cycle["start"] + offset
+        available = features.iloc[: position + 1]
+        model = registration.model
+        try:
+            model.fit(available)
+            prediction = model.predict(available)
+        except (ValueError, RuntimeError):
+            continue
+        session_time = available.index[-1].to_pydatetime()
+        session = MarketSession(MarketState.REGULAR, session_time, session_time, session_time, False)
+        distance = row.get("distance_from_high_20_pct")
+        decision_context = DecisionContext(session, float(row["Close"]), available.index[-1], (as_decision_input(prediction),), None if pd.isna(distance) else float(distance))
+        recommendation = decide(decision_context)
+        chosen_probability = prediction.probability_positive_return
+        if recommendation.state == RecommendationState.SELL_NOW:
+            chosen_offset = offset
+            break
+    return _score_choice(cycle_start, monthly_prices, chosen_offset, f"{registration.status}:{registration.model.name}", chosen_probability, context)

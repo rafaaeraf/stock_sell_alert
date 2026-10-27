@@ -14,9 +14,10 @@ METRIC_COLUMNS = (
 )
 
 
-def render_backtest_report(results, segment: str, horizon_sessions: int) -> None:
+def render_backtest_report(results, segment: str, horizon_sessions: int, mode: str = "rolling") -> None:
     print("\nBACKTEST RESULTS")
-    print(f"Segment: {segment} | Horizon: {horizon_sessions} trading sessions | Scored outcomes: {len(results)}")
+    policy = "one compulsory sale per calendar month" if mode == "calendar_month" else f"rolling {horizon_sessions}-session research windows"
+    print(f"Segment: {segment} | Policy: {policy} | Scored outcomes: {len(results)}")
     if results.empty:
         print("No evaluable decisions. Increase history or reduce the minimum-history setting.")
         return

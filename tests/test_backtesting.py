@@ -1,6 +1,6 @@
 import pandas as pd
 
-from cdns_advisor.backtesting.engine import BacktestConfig, chronological_segments, run_walk_forward_backtest
+from cdns_advisor.backtesting.engine import BacktestConfig, calendar_month_cycles, chronological_segments, run_calendar_month_backtest, run_walk_forward_backtest
 from cdns_advisor.backtesting.metrics import summarize_results
 from cdns_advisor.features.market_context import add_market_context
 from cdns_advisor.features.technical import calculate_technical_features
@@ -43,3 +43,22 @@ def test_future_changes_do_not_change_first_walk_forward_decision():
     repeated = run_walk_forward_backtest(changed, config, ("historical_baseline",), (), "test")
     first_date = original["decision_timestamp"].min()
     pd.testing.assert_frame_equal(original[original["decision_timestamp"] == first_date].reset_index(drop=True), repeated[repeated["decision_timestamp"] == first_date].reset_index(drop=True))
+
+def test_calendar_month_backtest_has_one_sale_per_complete_month():
+    features = _features(520)
+    config = BacktestConfig(minimum_history_sessions=250, horizon_sessions=20)
+    cycles = calendar_month_cycles(features, config)
+    results = run_calendar_month_backtest(features, config, ("historical_baseline",), (), "all")
+    immediate = results[results["strategy"] == "sell_immediately"]
+    assert len(immediate) == len(cycles)
+    assert immediate["cycle_month"].is_unique
+    assert immediate["sessions_to_sale"].eq(0).all()
+    month_end = results[results["strategy"] == "sell_at_month_end"]
+    assert len(month_end) == len(cycles)
+    assert (month_end["sessions_to_sale"] > 0).all()
+
+
+def test_calendar_month_excludes_final_incomplete_month():
+    features = _features(360)
+    cycles = calendar_month_cycles(features, BacktestConfig(minimum_history_sessions=250))
+    assert cycles[-1]["month"] != str(features.index[-1].tz_localize(None).to_period("M"))

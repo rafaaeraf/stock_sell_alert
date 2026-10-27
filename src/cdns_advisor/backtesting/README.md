@@ -10,72 +10,64 @@ From the repository root:
 python -m cdns_advisor backtest --segment test
 ```
 
-Available segments are:
+The default `calendar_month` policy is the relevant simulation for this project: it requires exactly one sale in every completed calendar month. It starts from the first trading close of each eligible month, permits a model to choose an earlier trading-day sale, and forces a sale at that month's final trading close if no earlier sale is chosen. The in-progress month is excluded.
 
-- `train`: earliest eligible decisions. Use this only for initial research.
-- `validation`: the next chronological period. Use it to compare proposed changes before touching the final test period.
-- `test`: the final chronological period, held out for the most credible current comparison.
-- `all`: all three periods, including a report that separates their results.
-
-For example:
+`rolling` remains available for model research only. Its overlapping fixed-length windows do **not** represent the monthly-sale obligation:
 
 ```powershell
-python -m cdns_advisor backtest --segment all
+python -m cdns_advisor backtest --backtest-mode rolling --segment test
 ```
 
-## How a historical decision is simulated
+Available chronological segments are:
 
-For each eligible trading day, the engine:
+- `train`: earliest eligible complete months. Initial research only.
+- `validation`: next complete months. Compare changes here before reviewing the test period.
+- `test`: final complete months, held out for the most credible current comparison.
+- `all`: all three periods, with results kept separate in the report.
 
-1. Treats that day as the decision date and records its close as the reference price.
-2. Calculates features using data up to that date only.
-3. Fits each model using only rows available before or on that date.
-4. Lets the rule select a sale session without seeing future prices.
-5. Uses later prices only after the choice to score the outcome over the configured 20-session horizon.
+## How a monthly sale is simulated
 
-The engine refits models for every decision date. It must not use future prices, future feature values, or future labels to make the historical decision. The later maximum price is used only for evaluation metrics, never as a sale rule.
+For each complete eligible calendar month, the engine:
+
+1. Uses the first trading close as the monthly reference price.
+2. On each trading day, calculates features and fits every model from data available through that day only.
+3. Accepts an early sale only when that model's decision says to sell.
+4. If no early sale occurs, records a forced sale at the final trading close of the same month.
+5. Uses the month's realized prices only after the decision to score results.
+
+The later monthly maximum is evaluation-only. It never selects a sale. Models are refit without future prices, features, or labels.
 
 ## Strategies compared
 
-The backtest includes simple comparators so a model must demonstrate value beyond obvious alternatives:
+The monthly backtest includes these comparators:
 
-- `sell_immediately`: sell on the decision session.
-- `sell_on_day_10`: sell 10 trading sessions after the decision session.
-- `sell_at_horizon`: sell 20 trading sessions after the decision session.
-- `threshold_or_horizon`: sell at the first closing price at least 5% above the reference price, otherwise at the horizon.
-- `active:historical_baseline`: current research rule based on the active empirical-return model.
-- `experimental:logistic_probability`: current research rule based on the experimental probability model.
-
-The model rules are research implementations, not validated production decision logic. Active and experimental status is configured in `config.yaml`; experimental output cannot silently become active.
+- `sell_immediately`: sell at the first trading close of the month.
+- `sell_on_day_10`: sell on the tenth trading session, or the final session for a shorter month.
+- `sell_at_month_end`: sell at the final trading close of the month.
+- `threshold_or_horizon`: sell at the first close at least 5% above the monthly reference price, otherwise at month end.
+- `active:*`: configured active model rules.
+- `experimental:*`: research-only model rules; they cannot silently become active.
 
 ## Metrics
 
-All averages are across the simulated decisions for the named strategy and grouping.
+All averages are across monthly sale obligations for a strategy and grouping.
 
 | Metric | Meaning | Interpretation |
 | --- | --- | --- |
-| `return` | Sale-price return relative to the decision-session reference close. | Higher is better, but compare it with drawdown and sample size. |
-| `regret` | Difference between the realized high during the full 20-session evaluation horizon and the strategy's sale return. | Lower is better. It measures missed upside, not an attainable target. |
-| `capture` | Non-negative fraction of available upside captured by the sale. | Higher is better. A sale below the reference price receives 0%, never a negative percentage. |
-| `drawdown-to-sale` | Lowest low from the decision session through the strategy's actual sale session, relative to the reference close. | Less negative is lower adverse movement while waiting. It stops when the strategy sells. |
-| `Win vs now` | Fraction of decisions where the strategy sale return was greater than selling immediately at the decision-session close. | Higher means waiting beat an immediate sale more often; it does not show the size of wins or losses. |
-| `days` | Average trading sessions from decision to sale. | A shorter wait can reduce exposure but may sacrifice return or upside capture. |
-| `observations` / `decisions` | Number of simulated sale decisions included. | More observations improve confidence, but overlapping rolling windows still make observations dependent. |
+| `return` | Sale-price return relative to the first trading close of that month. | Higher is better, but compare it with drawdown and sample size. |
+| `regret` | Difference between the month's realized high and the strategy's sale return. | Lower is better. It measures missed upside, not an attainable target. |
+| `capture` | Non-negative fraction of available monthly upside captured by the sale. | Higher is better. A sale below the reference receives 0%, never a negative percentage. |
+| `drawdown-to-sale` | Lowest low from the month's first session through the actual sale, relative to the monthly reference close. | Less negative means less adverse movement while waiting. It stops on the sale date. |
+| `Win vs now` | Fraction of months in which the strategy's sale return was greater than selling on the first monthly session. | Higher means waiting beat immediate sale more often; it does not show the size of wins or losses. |
+| `days` | Average trading sessions from the monthly reference to sale. | A shorter wait reduces exposure but may sacrifice return or upside capture. |
+| `observations` / `decisions` | Number of complete monthly obligations included. | More months improve confidence; monthly cycles do not overlap. |
 
-`Win vs now` should never be considered alone: a strategy can win often but still have a poor average return because its losses are larger than its wins.
+`Win vs now` should not stand alone: frequent small wins can still be outweighed by a few larger losses.
 
 ## Year and regime breakdowns
 
-The report also groups results by calendar year and market regime. A regime is assigned at the decision date using the S&P 500's trailing 20-session return:
-
-- `up`: at least +2%
-- `down`: at most -2%
-- `flat`: between -2% and +2%, or unavailable
-
-These are descriptive slices, not evidence for regime-specific trading rules. A regime/year group may be small, and the rolling decision horizons overlap, so the observations are not independent.
+Results are also grouped by calendar year and S&P 500 regime at the first monthly session: `up` is at least +2% over the prior 20 sessions, `down` is at most -2%, and `flat` is between them or unavailable. These are descriptive slices; small groups are not evidence for regime-specific rules.
 
 ## Interpreting results responsibly
 
-Prefer a strategy only when it performs reasonably consistently from validation into the held-out test period and has a risk profile you accept. A strong validation result followed by a weak test result is evidence against promotion, not a signal to retune the rule on the same test period.
-
-Current limitations include daily-close execution assumptions, no transaction costs or taxes, no slippage, overlapping decision windows, a single-stock history, and no corporate-event or intraday modeling. Past backtest performance is not evidence that a strategy will work in the future.
+Prefer a strategy only if it remains reasonable from validation into held-out test months and its risk profile is acceptable. Do not promote a model merely because it holds longer in a historically rising stock: every monthly cycle ends with a sale. Current limitations include close-price execution assumptions, no transaction costs, taxes, or slippage, daily data, a small number of monthly observations, and no corporate-event or intraday modeling. Past backtest performance is not evidence that a strategy will work in the future.

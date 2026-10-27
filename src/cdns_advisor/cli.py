@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from cdns_advisor.backtesting.engine import BacktestConfig, run_walk_forward_backtest
+from cdns_advisor.backtesting.engine import BacktestConfig, run_calendar_month_backtest, run_walk_forward_backtest
 from cdns_advisor.config import load_settings
 from cdns_advisor.data.validation import validate_daily_prices
 from cdns_advisor.data.yfinance_provider import YFinanceProvider
@@ -31,6 +31,7 @@ def main() -> None:
     parser.add_argument("command", choices=("data", "analyze", "models", "backtest", "recommend"), help="Run a project workflow.")
     parser.add_argument("--config", type=Path, default=Path("config.yaml"), help="YAML configuration path.")
     parser.add_argument("--segment", choices=("train", "validation", "test", "all"), default="test", help="Chronological backtest segment; used by backtest.")
+    parser.add_argument("--backtest-mode", choices=("calendar_month", "rolling"), default="calendar_month", help="Backtest policy; calendar_month enforces one sale each month.")
     parser.add_argument("--debug", action="store_true", help="Show diagnostic logging.")
     args = parser.parse_args()
     logging.basicConfig(level=logging.DEBUG if args.debug else logging.INFO, format="%(levelname)s %(message)s")
@@ -41,7 +42,7 @@ def main() -> None:
     elif args.command == "models":
         run_model_diagnostics(args.config)
     elif args.command == "backtest":
-        run_backtest(args.config, args.segment)
+        run_backtest(args.config, args.segment, args.backtest_mode)
     else:
         run_recommendation(args.config)
 
@@ -100,13 +101,14 @@ def run_model_diagnostics(config_path: Path = Path("config.yaml")) -> None:
     print(f"7. Model diagnostic report ... completed in {time.perf_counter() - started:.2f}s")
 
 
-def run_backtest(config_path: Path = Path("config.yaml"), segment: str = "test") -> None:
+def run_backtest(config_path: Path = Path("config.yaml"), segment: str = "test", mode: str = "calendar_month") -> None:
     started = time.perf_counter()
     settings, _, data = _collect_validated_data(config_path)
     print("5. Feature calculation ...")
     config = BacktestConfig(settings.models.horizon_sessions, settings.backtest.minimum_history_sessions, settings.backtest.threshold_return, settings.backtest.validation_fraction, settings.backtest.test_fraction)
-    results = run_walk_forward_backtest(_build_features(settings, data), config, settings.models.active, settings.models.experimental, segment)
-    render_backtest_report(results, segment, config.horizon_sessions)
+    runner = run_calendar_month_backtest if mode == "calendar_month" else run_walk_forward_backtest
+    results = runner(_build_features(settings, data), config, settings.models.active, settings.models.experimental, segment)
+    render_backtest_report(results, segment, config.horizon_sessions, mode)
     print(f"7. Backtest completed in {time.perf_counter() - started:.2f}s")
 
 
@@ -125,9 +127,13 @@ def run_recommendation(config_path: Path = Path("config.yaml")) -> None:
     price, timestamp, warnings = _select_reference_price(provider, settings.data.primary_symbol, data[settings.data.primary_symbol].prices, session)
     distance_high = features["distance_from_high_20_pct"].iloc[-1]
     distance_high = float(distance_high) if pd.notna(distance_high) else None
+    model_recommendations = []
+    for prediction in predictions:
+        model_context = DecisionContext(session, price, timestamp, (as_decision_input(prediction),), distance_high, warnings)
+        model_recommendations.append((prediction, decide(model_context)))
     context = DecisionContext(session, price, timestamp, tuple(as_decision_input(prediction) for prediction in predictions), distance_high, warnings)
     recommendation = decide(context)
-    render_recommendation(recommendation, session, tuple(predictions))
+    render_recommendation(recommendation, session, tuple(model_recommendations))
     print(f"7. Recommendation report ... completed in {time.perf_counter() - started:.2f}s")
 
 

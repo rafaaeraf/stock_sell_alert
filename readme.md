@@ -42,3 +42,10 @@ python -m cdns_advisor recommend --notification-mode always      # e-mail every 
 `notify` sends at most one regular `SELL_NOW` e-mail per calendar month. If no `SELL_NOW` has occurred, it sends a forced reminder after the regular close on the final NASDAQ trading session of that month, even if the recommendation itself remains `WAIT`. `always` sends regardless of recommendation state. E-mail bodies are the recommendation command's captured stdout.
 
 Recipients are read from `recipients.txt` (initially `rafaaeraf@gmail.com`); use `--recipients-path PATH` for another file. SMTP credentials stay outside the repository. Before using either e-mail mode, set `CDNS_SMTP_HOST`, `CDNS_SMTP_FROM` (or `CDNS_SMTP_USERNAME`), and normally `CDNS_SMTP_USERNAME` plus `CDNS_SMTP_PASSWORD`. Optional settings are `CDNS_SMTP_PORT` (default `587`) and `CDNS_SMTP_USE_SSL=true` for SSL SMTP.
+## GitHub Actions daily run
+
+[`.github/workflows/daily-recommendation.yml`](.github/workflows/daily-recommendation.yml) runs Monday through Friday at 15:00 UTC. That is 11:00 US Eastern during daylight saving time and 10:00 US Eastern otherwise, so it runs during the regular market session. Holidays are harmless: the program detects the closed market.
+
+The GitHub runner is temporary, so the workflow commits `.github/state/recommendation_history.jsonl` after each run. This preserves the monthly notification history and uses a workflow concurrency lock to prevent duplicate simultaneous runs.
+
+Until SMTP is configured, the workflow uses `default` mode: it produces the recommendation and persists history but sends no e-mail. To enable `notify`, add these repository Actions Secrets in **Settings > Secrets and variables > Actions**: `CDNS_SMTP_HOST`, `CDNS_SMTP_PASSWORD`, and either `CDNS_SMTP_USERNAME` or `CDNS_SMTP_FROM`. Optional secrets are `CDNS_SMTP_PORT` and `CDNS_SMTP_USE_SSL`. The workflow automatically switches to `notify` only when the required secrets exist.

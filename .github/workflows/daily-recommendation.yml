@@ -1,0 +1,58 @@
+name: Daily CDNS recommendation
+
+on:
+  schedule:
+    # 15:00 UTC = 11:00 ET during daylight saving, 10:00 ET otherwise.
+    - cron: "0 15 * * 1-5"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: daily-cdns-recommendation
+  cancel-in-progress: false
+
+jobs:
+  recommend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install application
+        run: python -m pip install -e ".[dev]"
+
+      - name: Run recommendation
+        env:
+          CDNS_SMTP_HOST: ${{ secrets.CDNS_SMTP_HOST }}
+          CDNS_SMTP_PORT: ${{ secrets.CDNS_SMTP_PORT }}
+          CDNS_SMTP_USE_SSL: ${{ secrets.CDNS_SMTP_USE_SSL }}
+          CDNS_SMTP_USERNAME: ${{ secrets.CDNS_SMTP_USERNAME }}
+          CDNS_SMTP_PASSWORD: ${{ secrets.CDNS_SMTP_PASSWORD }}
+          CDNS_SMTP_FROM: ${{ secrets.CDNS_SMTP_FROM }}
+        run: |
+          mode=default
+          if [ -n "$CDNS_SMTP_HOST" ] && [ -n "$CDNS_SMTP_PASSWORD" ] && { [ -n "$CDNS_SMTP_USERNAME" ] || [ -n "$CDNS_SMTP_FROM" ]; }; then
+            mode=notify
+          fi
+          echo "Recommendation notification mode: $mode"
+          python -m cdns_advisor recommend --notification-mode "$mode" --history-path .github/state/recommendation_history.jsonl
+
+      - name: Persist recommendation history
+        run: |
+          if git diff --quiet -- .github/state/recommendation_history.jsonl; then
+            echo "Recommendation history is unchanged."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add .github/state/recommendation_history.jsonl
+          git commit -m "chore: record daily recommendation"
+          git push

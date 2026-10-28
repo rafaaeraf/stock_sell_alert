@@ -5,6 +5,12 @@ on:
     # 15:00 UTC = 11:00 ET during daylight saving, 10:00 ET otherwise.
     - cron: "0 15 * * 1-5"
   workflow_dispatch:
+    inputs:
+      test_email:
+        description: Send one test e-mail without changing production notification history.
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -37,13 +43,18 @@ jobs:
           CDNS_SMTP_USERNAME: ${{ secrets.CDNS_SMTP_USERNAME }}
           CDNS_SMTP_PASSWORD: ${{ secrets.CDNS_SMTP_PASSWORD }}
           CDNS_SMTP_FROM: ${{ secrets.CDNS_SMTP_FROM }}
+          MANUAL_TEST_EMAIL: ${{ inputs.test_email || 'false' }}
         run: |
           mode=default
-          if [ -n "$CDNS_SMTP_HOST" ] && [ -n "$CDNS_SMTP_PASSWORD" ] && { [ -n "$CDNS_SMTP_USERNAME" ] || [ -n "$CDNS_SMTP_FROM" ]; }; then
+          history_path=.github/state/recommendation_history.jsonl
+          if [ "$MANUAL_TEST_EMAIL" = "true" ]; then
+            mode=always
+            history_path=.github/state/smtp_test_history.jsonl
+          elif [ -n "$CDNS_SMTP_HOST" ] && [ -n "$CDNS_SMTP_PASSWORD" ] && { [ -n "$CDNS_SMTP_USERNAME" ] || [ -n "$CDNS_SMTP_FROM" ]; }; then
             mode=notify
           fi
           echo "Recommendation notification mode: $mode"
-          python -m cdns_advisor recommend --notification-mode "$mode" --history-path .github/state/recommendation_history.jsonl
+          python -m cdns_advisor recommend --notification-mode "$mode" --history-path "$history_path"
 
       - name: Persist recommendation history
         run: |

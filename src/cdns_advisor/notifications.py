@@ -89,7 +89,7 @@ def send_stdout_email(stdout: str, recipients_path: Path, subject: str) -> tuple
     if not host or not sender:
         raise RuntimeError("Email is not configured. Set CDNS_SMTP_HOST and CDNS_SMTP_FROM (or CDNS_SMTP_USERNAME).")
     try:
-        port = int(os.getenv("CDNS_SMTP_PORT", "587"))
+        port = int(os.getenv("CDNS_SMTP_PORT") or "587")
     except ValueError as error:
         raise RuntimeError("CDNS_SMTP_PORT must be an integer.") from error
     message = EmailMessage()

@@ -2,8 +2,8 @@ name: Daily CDNS recommendation
 
 on:
   schedule:
-    # 15:00 UTC = 11:00 ET during daylight saving, 10:00 ET otherwise.
-    - cron: "0 15 * * 1-5"
+    # 15:00 UTC
+    - cron: "0 12 * * 1-5"
   workflow_dispatch:
     inputs:
       test_email:

@@ -17,7 +17,7 @@ from cdns_advisor.features.market_context import add_market_context
 from cdns_advisor.features.technical import calculate_technical_features
 from cdns_advisor.market_state import MarketState, detect_market_state
 from cdns_advisor.models.registry import build_models
-from cdns_advisor.notifications import DEFAULT_HISTORY_PATH, DEFAULT_RECIPIENTS_PATH, append_recommendation_history, notification_decision, read_recommendation_history, send_stdout_email
+from cdns_advisor.notifications import DEFAULT_ALWAYS_RECIPIENTS_PATH, DEFAULT_HISTORY_PATH, DEFAULT_SELL_RECIPIENTS_PATH, append_recommendation_history, combine_recipients, notification_decision, read_recipients, read_recommendation_history, send_stdout_email
 from cdns_advisor.reports.backtesting import render_backtest_report
 from cdns_advisor.reports.simulation import render_simulation_report
 from cdns_advisor.reports.console import render_exploratory_report
@@ -39,7 +39,8 @@ def main() -> None:
     parser.add_argument("--simulation-months", type=int, default=36, help="Completed calendar months to replay for simulate (default: 36).")
     parser.add_argument("--notification-mode", choices=("default", "notify", "always"), default="default", help="Email behavior for recommend: default, notify on monthly sale events, or always.")
     parser.add_argument("--history-path", type=Path, default=DEFAULT_HISTORY_PATH, help="Recommendation-history JSONL path (default: current directory).")
-    parser.add_argument("--recipients-path", type=Path, default=DEFAULT_RECIPIENTS_PATH, help="Email recipient-list path.")
+    parser.add_argument("--always-recipients-path", type=Path, default=DEFAULT_ALWAYS_RECIPIENTS_PATH, help="Recipients for every notify-mode report.")
+    parser.add_argument("--sell-recipients-path", type=Path, default=DEFAULT_SELL_RECIPIENTS_PATH, help="Recipients for monthly sell signals and forced reminders.")
     parser.add_argument("--debug", action="store_true", help="Show diagnostic logging.")
     args = parser.parse_args()
     logging.basicConfig(level=logging.DEBUG if args.debug else logging.INFO, format="%(levelname)s %(message)s")
@@ -54,7 +55,7 @@ def main() -> None:
     elif args.command == "simulate":
         run_simulation(args.config, args.simulation_months)
     else:
-        run_recommendation_product(args.config, args.notification_mode, args.history_path, args.recipients_path)
+        run_recommendation_product(args.config, args.notification_mode, args.history_path, args.always_recipients_path, args.sell_recipients_path)
 
 
 def _collect_validated_data(config_path: Path, show_initialization: bool = True):
@@ -133,8 +134,8 @@ def run_simulation(config_path: Path = Path("config.yaml"), months: int = 36) ->
     render_simulation_report(results, months)
     print(f"7. Simulation completed in {time.perf_counter() - started:.2f}s")
 
-def run_recommendation_product(config_path: Path, notification_mode: str, history_path: Path, recipients_path: Path) -> None:
-    """Run recommendation mode, record it, and optionally deliver its stdout by email."""
+def run_recommendation_product(config_path: Path, notification_mode: str, history_path: Path, always_recipients_path: Path, sell_recipients_path: Path) -> None:
+    """Run recommendation mode, preserve history, and deliver reports by recipient policy."""
     prior_history = read_recommendation_history(history_path)
     if notification_mode == "default":
         recommendation, session = run_recommendation(config_path)
@@ -148,17 +149,20 @@ def run_recommendation_product(config_path: Path, notification_mode: str, histor
     stdout = captured.getvalue()
     print(stdout, end="")
     append_recommendation_history(history_path, session, recommendation.state)
-    decision = notification_decision(recommendation.state, session, prior_history) if notification_mode == "notify" else None
+
+    always_recipients = read_recipients(always_recipients_path)
     if notification_mode == "always":
-        reason = "always"
-    elif decision and decision.send:
-        reason = decision.reason
+        recipients = combine_recipients(always_recipients, read_recipients(sell_recipients_path))
+        reason = "always_test"
     else:
-        print("8. Recommendation history recorded; no notification is due this month.")
-        return
+        decision = notification_decision(recommendation.state, session, prior_history)
+        recipients = combine_recipients(always_recipients, read_recipients(sell_recipients_path) if decision.send else ())
+        reason = decision.reason if decision.send else "daily_report"
+
     subject = f"CDNS Monthly Sell Advisor | {reason} | {recommendation.state} | {session.observed_at.date().isoformat()}"
-    recipients = send_stdout_email(stdout, recipients_path, subject)
-    print(f"8. Recommendation history recorded; email sent to {', '.join(recipients)} ({reason}).")
+    sent_to = send_stdout_email(stdout, recipients, subject)
+    print(f"8. Recommendation history recorded; email sent to {len(sent_to)} unique recipient(s) ({reason}).")
+
 def run_recommendation(config_path: Path = Path("config.yaml")) -> None:
     started = time.perf_counter()
     print(f"1. Initialization and configuration ({config_path}) ... OK")

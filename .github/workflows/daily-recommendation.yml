@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       test_email:
-        description: Send one test e-mail without changing production notification history.
+        description: Send one test e-mail to both recipient lists without changing production notification history.
         required: false
         default: false
         type: boolean
@@ -53,8 +53,8 @@ jobs:
           elif [ -n "$CDNS_SMTP_HOST" ] && [ -n "$CDNS_SMTP_PASSWORD" ] && { [ -n "$CDNS_SMTP_USERNAME" ] || [ -n "$CDNS_SMTP_FROM" ]; }; then
             mode=notify
           fi
-          echo "Recommendation notification mode: $mode"
-          python -m cdns_advisor recommend --notification-mode "$mode" --history-path "$history_path"
+          echo "Recommendation notification mode: $mode (always list receives every report; sell list receives sell events)."
+          python -m cdns_advisor recommend --notification-mode "$mode" --history-path "$history_path" --always-recipients-path recipients_always.txt --sell-recipients-path recipients_sell.txt
 
       - name: Persist recommendation history
         run: |

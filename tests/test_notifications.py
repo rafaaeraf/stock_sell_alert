@@ -3,7 +3,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from cdns_advisor.market_state import MarketSession, MarketState
-from cdns_advisor.notifications import append_recommendation_history, notification_decision, read_recipients, read_recommendation_history
+from cdns_advisor.notifications import append_recommendation_history, combine_recipients, notification_decision, read_recipients, read_recommendation_history
 from cdns_advisor.strategy.decision_engine import RecommendationState
 
 NEW_YORK = ZoneInfo("America/New_York")
@@ -49,3 +49,8 @@ def test_prepare_for_open_notifies_once_and_prevents_later_sell_now_duplicate():
     assert decision.reason == "first_prepare_for_open"
     history = [{"timestamp": session.observed_at.isoformat(), "recommendation": RecommendationState.PREPARE_FOR_OPEN.value}]
     assert not notification_decision(RecommendationState.SELL_NOW, session, history).send
+
+def test_combine_recipients_deduplicates_overlapping_delivery_lists():
+    always = ("rafaaeraf@gmail.com", "daily@example.com")
+    sell = ("rafaaeraf@gmail.com", "sell@example.com")
+    assert combine_recipients(always, sell) == ("rafaaeraf@gmail.com", "daily@example.com", "sell@example.com")

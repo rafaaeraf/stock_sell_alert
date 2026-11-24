@@ -35,13 +35,13 @@ The models have different return and drawdown profiles in the monthly simulation
 
 ```powershell
 python -m cdns_advisor recommend                                # default: stdout + history only
-python -m cdns_advisor recommend --notification-mode notify      # e-mail first SELL_NOW or forced month-end reminder
-python -m cdns_advisor recommend --notification-mode always      # e-mail every completed recommendation
+python -m cdns_advisor recommend --notification-mode notify      # daily report to always list; sale events to sell list
+python -m cdns_advisor recommend --notification-mode always      # test-deliver to both lists
 ```
 
-`notify` sends at most one regular `SELL_NOW` e-mail per calendar month. If no `SELL_NOW` has occurred, it sends a forced reminder after the regular close on the final NASDAQ trading session of that month, even if the recommendation itself remains `WAIT`. `always` sends regardless of recommendation state. E-mail bodies are the recommendation command's captured stdout.
+`notify` sends every report to `recipients_always.txt`. It also sends monthly sale events to `recipients_sell.txt`: the first `SELL_NOW` or `PREPARE_FOR_OPEN` of the month, or the forced reminder after the final NASDAQ close if neither occurred. `always` test-delivers to the union of both lists. Addresses appearing in both lists receive one message, not duplicates. E-mail bodies are the recommendation command's captured stdout.
 
-Recipients are read from `recipients.txt` (initially `rafaaeraf@gmail.com`); use `--recipients-path PATH` for another file. SMTP credentials stay outside the repository. Before using either e-mail mode, set `CDNS_SMTP_HOST`, `CDNS_SMTP_FROM` (or `CDNS_SMTP_USERNAME`), and normally `CDNS_SMTP_USERNAME` plus `CDNS_SMTP_PASSWORD`. Optional settings are `CDNS_SMTP_PORT` (default `587`) and `CDNS_SMTP_USE_SSL=true` for SSL SMTP.
+`recipients_always.txt` and `recipients_sell.txt` both initially contain `rafaaeraf@gmail.com`; add one address per line. Use `--always-recipients-path PATH` and `--sell-recipients-path PATH` to override them. The older `recipients.txt` file is no longer used. SMTP credentials stay outside the repository. Before using either e-mail mode, set `CDNS_SMTP_HOST`, `CDNS_SMTP_FROM` (or `CDNS_SMTP_USERNAME`), and normally `CDNS_SMTP_USERNAME` plus `CDNS_SMTP_PASSWORD`. Optional settings are `CDNS_SMTP_PORT` (default `587`) and `CDNS_SMTP_USE_SSL=true` for SSL SMTP.
 ## GitHub Actions daily run
 
 [`.github/workflows/daily-recommendation.yml`](.github/workflows/daily-recommendation.yml) runs Monday through Friday at 15:00 UTC. That is 11:00 US Eastern during daylight saving time and 10:00 US Eastern otherwise, so it runs during the regular market session. Holidays are harmless: the program detects the closed market.

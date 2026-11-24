@@ -18,7 +18,9 @@ from cdns_advisor.strategy.decision_engine import RecommendationState
 
 NEW_YORK = ZoneInfo("America/New_York")
 DEFAULT_HISTORY_PATH = Path("recommendation_history.jsonl")
-DEFAULT_RECIPIENTS_PATH = Path("recipients.txt")
+DEFAULT_ALWAYS_RECIPIENTS_PATH = Path("recipients_always.txt")
+DEFAULT_SELL_RECIPIENTS_PATH = Path("recipients_sell.txt")
+
 SALE_SIGNAL_STATES = frozenset((RecommendationState.SELL_NOW, RecommendationState.PREPARE_FOR_OPEN))
 
 
@@ -55,7 +57,7 @@ def read_recommendation_history(path: Path) -> list[dict]:
 
 
 def notification_decision(state: RecommendationState, session: MarketSession, history: list[dict]) -> NotificationDecision:
-    """Send only the first sell signal of a month, or a final-session reminder."""
+    """Identify a first monthly sell signal or final-session forced reminder."""
     local = session.observed_at.astimezone(NEW_YORK)
     month = (local.year, local.month)
     sold_already = any(
@@ -79,9 +81,15 @@ def read_recipients(path: Path) -> tuple[str, ...]:
     return recipients
 
 
-def send_stdout_email(stdout: str, recipients_path: Path, subject: str) -> tuple[str, ...]:
+def combine_recipients(*groups: tuple[str, ...]) -> tuple[str, ...]:
+    """Preserve list order while ensuring an address receives only one e-mail."""
+    return tuple(dict.fromkeys(address for group in groups for address in group))
+
+
+def send_stdout_email(stdout: str, recipients: tuple[str, ...], subject: str) -> tuple[str, ...]:
     """Send captured report text using SMTP credentials from the environment."""
-    recipients = read_recipients(recipients_path)
+    if not recipients:
+        raise ValueError("At least one email recipient is required.")
     host = os.getenv("CDNS_SMTP_HOST")
     username = os.getenv("CDNS_SMTP_USERNAME")
     password = os.getenv("CDNS_SMTP_PASSWORD")
@@ -110,9 +118,10 @@ def send_stdout_email(stdout: str, recipients_path: Path, subject: str) -> tuple
     return recipients
 
 
-
 def _regular_session_has_closed(session: MarketSession, observed: datetime) -> bool:
     return session.regular_close is not None and observed >= session.regular_close.astimezone(NEW_YORK)
+
+
 def _record_month(record: dict) -> tuple[int, int]:
     timestamp = datetime.fromisoformat(record["timestamp"]).astimezone(NEW_YORK)
     return timestamp.year, timestamp.month

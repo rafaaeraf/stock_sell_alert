@@ -191,20 +191,28 @@ def run_recommendation(config_path: Path = Path("config.yaml")) -> None:
 
 def _select_reference_price(provider, symbol, daily_prices, session):
     if session.state == MarketState.CLOSED:
-        return float(daily_prices["Close"].iloc[-1]), daily_prices.index[-1], ("Market is closed; reference is the latest official daily close.",)
+        return _official_close_reference(daily_prices, "Market is closed; reference is the latest official daily close.")
     try:
         intraday = provider.fetch_intraday_prices(symbol).prices
     except Exception as error:
-        return None, None, (f"Intraday retrieval failed: {error}",)
+        return _after_hours_fallback(daily_prices, session, f"Intraday retrieval failed: {error}")
     if intraday.empty or "Close" not in intraday:
-        return None, None, ("No intraday reference price was returned.",)
+        return _after_hours_fallback(daily_prices, session, "No intraday reference price was returned.")
     timestamp = pd.Timestamp(intraday.index[-1])
     age = pd.Timestamp(session.observed_at) - timestamp
     if age > pd.Timedelta(minutes=INTRADAY_MAX_AGE_MINUTES) or age < pd.Timedelta(minutes=-5):
-        return None, None, (f"Latest intraday observation is not fresh enough ({age}); no recommendation is issued.",)
+        return _after_hours_fallback(daily_prices, session, f"Latest intraday observation is not fresh enough ({age}).")
     return float(intraday["Close"].iloc[-1]), timestamp, ("Reference is provider-supplied intraday/pre-post data; provider delay is unknown and it is not labeled real-time.",)
 
 
+def _after_hours_fallback(daily_prices, session, reason):
+    if session.state == MarketState.AFTER_HOURS:
+        return _official_close_reference(daily_prices, f"{reason} After-hours fallback uses the latest official daily close; it is not a live after-hours price.")
+    return None, None, (f"{reason} No recommendation is issued.",)
+
+
+def _official_close_reference(daily_prices, warning):
+    return float(daily_prices["Close"].iloc[-1]), daily_prices.index[-1], (warning,)
 def _print_result(data, result) -> None:
     print(f"  {data.symbol}: {result.row_count} rows; {result.first_observation} to {result.last_observation}")
     print(f"    source={data.provider_name}; retrieved={data.retrieved_at.isoformat()}; basis={data.price_basis}")

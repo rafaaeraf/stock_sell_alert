@@ -2,8 +2,9 @@ name: Daily CDNS recommendation
 
 on:
   schedule:
-    # 15:00 UTC
-    - cron: "0 12 * * 1-5"
+    # 09:37 New York time = 07 minutes after Nasdaq opens
+    - cron: "37 9 * * 1-5"
+      timezone: "America/New_York"
   workflow_dispatch:
     inputs:
       test_email:
@@ -24,6 +25,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
+      - name: Diagnose schedule timing
+        run: |
+          echo "Event: ${{ github.event_name }}"
+          echo "Schedule: ${{ github.event.schedule }}"
+          echo "Runner started (UTC): $(date -u --iso-8601=seconds)"
+          echo "Runner started (Brazil): $(TZ=America/Sao_Paulo date --iso-8601=seconds)"
+
       - name: Check out repository
         uses: actions/checkout@v4
 
